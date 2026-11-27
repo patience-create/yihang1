@@ -1,32 +1,13 @@
-const CACHE_NAME = 'yihang-v1';
-const ASSETS = [
-  './',
-  './index.html',
-  './style.css',
-  './app.js',
-  './manifest.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png'
-];
-
-self.addEventListener('install', e => {
+self.addEventListener('install', e=>self.skipWaiting());
+self.addEventListener('activate', e=>e.waitUntil(clients.claim()));
+self.addEventListener('notificationclick', e=>{
+  e.notification.close();
   e.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
-  );
-  self.skipWaiting();
-});
-
-self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys().then(keys => 
-      keys.filter(k => k !== CACHE_NAME).forEach(k => caches.delete(k))
-    )
-  );
-  self.clients.claim();
-});
-
-self.addEventListener('fetch', e => {
-  e.respondWith(
-    caches.match(e.request).then(res => res || fetch(e.request))
-  );
-});
+    clients.matchAll({type:'window'}).then(l=>{
+      for(const c of l){
+        if(c.url === self.location.origin && c.focus) return c.focus();
+      }
+      return clients.openWindow('/');
+    })
+  )
+})

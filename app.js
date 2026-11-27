@@ -1,173 +1,219 @@
-const installBtn = document.getElementById('installBtn');
-const guideModal = document.getElementById('guideModal');
-const guideCloseBtn = document.getElementById('guideCloseBtn');
-const STORAGE_KEY = 'yihang_events';
-const COUNT_KEY = 'yihang_download_count';
-let events = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-let currentTab = 'future';
-let editingId = null;
-let timer = null;
-const eventList = document.getElementById('event-list');
-const searchInput = document.getElementById('search-input');
-const modal = document.getElementById('modal');
-const addBtn = document.getElementById('add-btn');
-const cancelBtn = document.getElementById('cancel-btn');
-const saveBtn = document.getElementById('save-btn');
-const eventTitle = document.getElementById('event-title');
-const eventTime = document.getElementById('event-time');
-const modalTitle = document.getElementById('modal-title');
-const tabBtns = document.querySelectorAll('.tab-btn');
-const countDom = document.getElementById('count');
+let deferredPrompt = null;
+let editId = null;
+let list = JSON.parse(localStorage.getItem("eventList")) || [];
+let triggeredIds = new Set();
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) && /Safari/.test(navigator.userAgent);
+const isAndroid = /Android/.test(navigator.userAgent);
+let isCapacitor = false;
+let LocalNotifications = null;
 
-// 下载次数
-let downloadCount = Number(localStorage.getItem(COUNT_KEY)) || 0;
-countDom.innerText = downloadCount;
-
-// 初始化
-init();
-function init() {
-  renderEvents();
-  startTimer();
-  bindEvents();
-}
-
-// 绑定事件
-function bindEvents() {
-  // 安装按钮
-  installBtn.addEventListener('click', onInstallClick);
-  guideCloseBtn.addEventListener('click', () => guideModal.classList.remove('show'));
-
-  // 新增弹窗
-  addBtn.onclick = () => openModal();
-  cancelBtn.onclick = () => modal.classList.remove('show');
-  saveBtn.onclick = saveEvent;
-
-  // 标签切换
-  tabBtns.forEach(btn => {
-    btn.onclick = () => {
-      tabBtns.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      currentTab = btn.dataset.type;
-      renderEvents();
+// 检测是否在Capacitor打包的App里面
+async function initCapacitor() {
+  try {
+    const { Capacitor } = await import('https://unpkg.com/@capacitor/core@latest/dist/esm/index.js');
+    isCapacitor = Capacitor.isNativePlatform();
+    if(isCapacitor){
+      const { LocalNotifications: LN } = await import('https://unpkg.com/@capacitor/local-notifications@latest/dist/esm/index.js');
+      LocalNotifications = LN;
+      // 请求安卓通知权限
+      const perm = await LocalNotifications.requestPermissions();
+      console.log("通知权限：", perm);
     }
-  })
-  // 搜索
-  searchInput.oninput = renderEvents;
+  } catch(e){
+    console.log("不是Capacitor环境，网页模式");
+  }
 }
 
-// 打开弹窗
-function openModal(data = null) {
-  modal.classList.add('show');
-  if(data){
-    modalTitle.innerText = '编辑事件';
-    eventTitle.value = data.title;
-    eventTime.value = data.time;
-    editingId = data.id;
+// 动态修改按钮文字和点击事件
+function setupInstallButton(){
+  const btn = document.getElementById("installBtn");
+  if(isCapacitor){
+    btn.innerText = "✅ 已安装App";
+    btn.disabled = true;
+    return;
+  }
+  if(isAndroid){
+    btn.innerText = "📥 下载APK安装包";
+    btn.onclick = ()=>{
+      // 等后面打包好apk，把这里换成你的apk在github的直链
+      window.open("https://patience-create.github.io/yihang/yihang.apk");
+    }
+  }else if(isIOS){
+    btn.innerText = "📥 添加到主屏幕";
+    btn.onclick = ()=>{
+      alert("🍎 iPhone安装教程：\n点Safari底部【分享】→【添加到主屏幕】");
+    }
   }else{
-    modalTitle.innerText = '新增事件';
-    eventTitle.value = '';
-    eventTime.value = '';
-    editingId = null;
+    // 电脑Chrome：PWA安装
+    btn.innerText = "📥 安装PWA到桌面";
+    window.addEventListener("beforeinstallprompt", (e)=>{
+      e.preventDefault();
+      deferredPrompt = e;
+    });
+    btn.onclick = async ()=>{
+      if(!deferredPrompt) return alert("当前浏览器不支持PWA安装");
+      deferredPrompt.prompt();
+      const {outcome} = await deferredPrompt.userChoice;
+      deferredPrompt = null;
+    }
+  }
+}
+
+// 【重点】创建提醒：自动判断用原生通知(APK) / 网页通知
+async function createReminder(ev){
+  const remindTime = new Date(ev.remindTime).getTime();
+  const now = Date.now();
+  if(remindTime <= now) return;
+  if(isCapacitor && LocalNotifications){
+    // Capacitor原生定时通知！App关掉也能响
+    await LocalNotifications.schedule({
+      notifications: [{
+        id: Number(ev.id),
+        title: "一航记事本提醒",
+        body: ev.title,
+        schedule: { at: new Date(ev.remindTime) }
+      }]
+    })
+  }else{
+    // 网页模式：轮询+网页通知
+    if(Notification.permission !== "granted") await Notification.requestPermission();
   }
 }
 
 // 保存事件
-function saveEvent() {
-  const title = eventTitle.value.trim();
-  const time = eventTime.value;
-  if(!title || !time) return alert('请填写完整');
-  if(editingId){
-    const idx = events.findIndex(e=>e.id===editingId);
-    events[idx].title = title;
-    events[idx].time = time;
+document.getElementById("save").onclick = async ()=>{
+  const title = document.getElementById("title").value.trim();
+  const eventTime = document.getElementById("eventTime").value;
+  const remindTime = document.getElementById("remindTime").value;
+  if(!title || !eventTime || !remindTime) return alert("名称、事件时间、提醒时间都要填！");
+
+  if(editId){
+    const idx = list.findIndex(x=>x.id===editId);
+    list[idx] = {...list[idx], title, eventTime, remindTime};
   }else{
-    events.push({
-      id: Date.now(),
-      title,
-      time
-    })
+    const newItem = {id:Date.now()+"", title, eventTime, remindTime};
+    list.push(newItem);
+    await createReminder(newItem);
   }
-  saveData();
-  modal.classList.remove('show');
-  renderEvents();
+  save();
+  render();
+  modal.style.display="none";
 }
 
-// 保存本地
-function saveData() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
-}
-
-// 删除
-function delEvent(id) {
-  if(!confirm('确定删除？')) return;
-  events = events.filter(e=>e.id !== id);
-  saveData();
-  renderEvents();
-}
-
-// 渲染列表
-function renderEvents() {
-  const kw = searchInput.value.trim().toLowerCase();
+// 倒计时渲染
+function render(type="future", keyword=""){
+  const wrap = document.getElementById("list");
+  wrap.innerHTML = "";
   const now = Date.now();
-  let list = events.filter(item=> item.title.toLowerCase().includes(kw));
-  list = list.sort((a,b)=> new Date(a.time)-new Date(b.time));
-  if(currentTab === 'future'){
-    list = list.filter(e=> new Date(e.time).getTime() > now);
-  }else{
-    list = list.filter(e=> new Date(e.time).getTime() <= now);
-  }
-  let html = '';
-  list.forEach(item=>{
-    const t = new Date(item.time).getTime();
-    const diff = Math.abs(t - now);
-    const day = Math.floor(diff/(1000*60*60*24));
-    const h = Math.floor((diff%(1000*60*60*24))/(1000*60*60));
-    const m = Math.floor((diff%(1000*60*60))/(1000*60));
-    const s = Math.floor((diff%(1000*60))/1000);
-    html += `
-    <div class="event-item">
-      <div class="event-head">
-        <div class="event-name">${item.title}</div>
-        <div class="event-ops">
-          <button class="btn-edit" onclick='openModal(${JSON.stringify(item)})'>编辑</button>
-          <button class="btn-del" onclick='delEvent(${item.id})'>删除</button>
-        </div>
-      </div>
-      <div class="event-time-info">目标时间: ${item.time.replace('T',' ')}</div>
-      <div class="event-count">${day}天 ${h}时 ${m}分 ${s}秒</div>
-    </div>
-    `
-  })
-  eventList.innerHTML = html;
-}
+  let filter = list.filter(ev=>{
+    const t = new Date(ev.eventTime).getTime();
+    return type === "future" ? t >= now : t < now;
+  });
+  if(keyword) filter = filter.filter(x=>x.title.includes(keyword));
 
-// 定时器
-function startTimer() {
-  if(timer) clearInterval(timer);
-  timer = setInterval(renderEvents,1000);
-}
-
-// ========== PWA安装逻辑 ==========
-let deferredPrompt = null;
-window.addEventListener('beforeinstallprompt', (e)=>{
-  e.preventDefault();
-  deferredPrompt = e;
-});
-async function onInstallClick() {
-  if(deferredPrompt){
-    deferredPrompt.prompt();
-    const {outcome} = await deferredPrompt.userChoice;
-    if(outcome === 'accepted'){
-      downloadCount++;
-      localStorage.setItem(COUNT_KEY,downloadCount);
-      countDom.innerText = downloadCount;
-      alert('安装成功！');
+  filter.forEach(ev=>{
+    const target = new Date(ev.eventTime).getTime();
+    const diff = target - now;
+    let timeText = "";
+    if(diff >= 0){
+      const d = Math.floor(diff/86400000);
+      const h = Math.floor((diff%86400000)/3600000);
+      const m = Math.floor((diff%3600000)/60000);
+      const s = Math.floor((diff%60000)/1000);
+      timeText = `${d}天 ${h}时 ${m}分 ${s}秒`;
+    }else{
+      const dd = Math.abs(diff);
+      const d = Math.floor(dd/86400000);
+      const h = Math.floor((dd%86400000)/3600000);
+      const m = Math.floor((dd%3600000)/60000);
+      const s = Math.floor((dd%60000)/1000);
+      timeText = `已过去 ${d}天 ${h}时 ${m}分 ${s}秒`;
     }
-    deferredPrompt = null;
-  }else{
-    guideModal.classList.add('show');
-  }
+    const div = document.createElement("div");
+    div.className="item";
+    div.innerHTML = `
+      <h4>${ev.title}</h4>
+      <p>目标时间：${ev.eventTime}</p>
+      <p>提醒时间：${ev.remindTime || "无"}</p>
+      <p style="color:#2266dd;font-weight:bold">${timeText}</p>
+      <div class="item-actions">
+        <button data-id="${ev.id}" class="edit">编辑</button>
+        <button data-id="${ev.id}" class="del">删除</button>
+      </div>
+    `;
+    wrap.appendChild(div);
+  })
+  document.querySelectorAll(".edit").forEach(b=>b.onclick=()=>openEdit(b.dataset.id));
+  document.querySelectorAll(".del").forEach(b=>b.onclick=()=>delItem(b.dataset.id));
 }
-window.addEventListener('appinstalled', ()=>{
-  installBtn.style.display = 'none';
-});
+
+function openEdit(id){
+  const item = list.find(x=>x.id===id);
+  editId = id;
+  document.getElementById("title").value = item.title;
+  document.getElementById("eventTime").value = item.eventTime;
+  document.getElementById("remindTime").value = item.remindTime || "";
+  modal.style.display="flex";
+}
+async function delItem(id){
+  if(isCapacitor && LocalNotifications){
+    await LocalNotifications.cancel({notifications: [{id:Number(id)}]});
+  }
+  list = list.filter(x=>x.id!==id);
+  save();render();
+}
+function save(){
+  localStorage.setItem("eventList", JSON.stringify(list));
+}
+
+// 弹窗
+const modal = document.getElementById("modal");
+document.getElementById("addBtn").onclick = ()=>{
+  editId=null;
+  document.getElementById("title").value="";
+  document.getElementById("eventTime").value="";
+  document.getElementById("remindTime").value="";
+  modal.style.display="flex";
+}
+document.getElementById("cancel").onclick = ()=>modal.style.display="none";
+
+// 标签切换
+document.querySelectorAll(".tab").forEach(tab=>{
+  tab.onclick = ()=>{
+    document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));
+    tab.classList.add("active");
+    render(tab.dataset.type, document.getElementById("search").value);
+  }
+})
+document.getElementById("search").oninput = e=>{
+  const activeTab = document.querySelector(".tab.active");
+  render(activeTab.dataset.type, e.target.value);
+}
+
+// 网页模式轮询提醒
+function checkWebRemind(){
+  if(isCapacitor) return;
+  const now = Date.now();
+  list.forEach(ev=>{
+    if(!ev.remindTime) return;
+    const rt = new Date(ev.remindTime).getTime();
+    if(now >= rt && !triggeredIds.has(ev.id)){
+      triggeredIds.add(ev.id);
+      if(Notification.permission === "granted"){
+        new Notification("一航记事本提醒", {body: ev.title, icon:"icon-192.png"});
+      }
+    }
+  })
+}
+setInterval(checkWebRemind, 30000);
+
+// 初始化
+(async function init(){
+  await initCapacitor();
+  setupInstallButton();
+  render();
+  setInterval(()=>{
+    const activeTab = document.querySelector(".tab.active");
+    render(activeTab.dataset.type, document.getElementById("search").value);
+  },1000);
+})();
