@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>一航记事本</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#5544dd">
+</head>
+<body>
+  <div class="container">
+    <h1>一航记事本</h1>
+    <div class="download-count">累计下载: <span id="count">0</span> 次</div>
+
+    <div class="search-bar">
+      <input type="text" id="search-input" placeholder="搜索事件...">
+    </div>
+
+    <!-- 安装按钮 -->
+    <div class="install-wrap">
+      <button id="installBtn" class="install-btn">📥 安装一航记事本到桌面</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-type="future">未来</button>
+      <button class="tab-btn" data-type="past">过去</button>
+    </div>
+
+    <div id="event-list" class="event-list"></div>
+
+    <button id="add-btn" class="add-btn">+ 新增事件</button>
+  </div>
+
+  <!-- 编辑/新增弹窗 -->
+  <div class="modal" id="modal">
+    <div class="modal-content">
+      <h3 id="modal-title">新增事件</h3>
+      <input type="text" id="event-title" placeholder="事件名称">
+      <input type="datetime-local" id="event-time">
+      <div class="modal-btns">
+        <button id="cancel-btn" class="btn-cancel">取消</button>
+        <button id="save-btn" class="btn-save">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PWA安装指引弹窗 -->
+  <div class="modal" id="guideModal">
+    <div class="modal-content">
+      <h2>安装到桌面</h2>
+      <div class="guide-box">
+        <p><strong>📱 安卓（Chrome/Edge）</strong></p>
+        <p>① 浏览器右上角 ⋮ 三个点</p>
+        <p>② 选择【添加到主屏幕 / 安装应用】</p>
+        <p>③ 确认后桌面出现图标</p>
+
+        <p style="margin-top:10px;"><strong>🍎 iPhone（必须Safari）</strong></p>
+        <p>① 点底部分享按钮</p>
+        <p>② 选择【添加到主屏幕】</p>
+        <p>③ 右上角点添加</p>
+      </div>
+      <div class="modal-btns">
+        <button class="btn-save" id="guideCloseBtn">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
